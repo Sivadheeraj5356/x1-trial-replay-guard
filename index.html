@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>X1 Trial Replay Guard</title><style>
+:root{font:15px/1.55 system-ui,sans-serif;color:#18222e;background:#f4f6f9}*{box-sizing:border-box}body{margin:0}main{max-width:1050px;margin:auto;padding:48px 28px}header{border-bottom:1px solid #dbe1e8;padding-bottom:26px;display:flex;justify-content:space-between;gap:24px}h1{font-size:38px;letter-spacing:-1.3px;line-height:1.12;margin:10px 0 14px}h2{font-size:19px;margin:0 0 12px}.eyebrow{font-size:12px;font-weight:750;letter-spacing:1.3px;color:#395773}.intro{max-width:650px;color:#526274;margin:0}.badge{background:#e6edf5;color:#304f71;border:1px solid #cfdae7;border-radius:20px;padding:6px 12px;white-space:nowrap;font-size:12px;height:fit-content}.grid{display:grid;grid-template-columns:2fr 1fr;gap:20px;margin-top:26px}.card{background:#fff;border:1px solid #dbe1e8;border-radius:14px;padding:24px;box-shadow:0 2px 7px #10203004}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:22px 0}.metric{background:#f6f8fb;border:1px solid #e3e8ef;border-radius:10px;padding:16px}.metric b{display:block;font-size:28px;line-height:1.2}.metric span{font-size:12px;color:#5c6d80}button{font:inherit;border:0;border-radius:8px;background:#254e81;color:#fff;padding:11px 16px;cursor:pointer;font-weight:650}button.secondary{background:#eef2f7;color:#253c58;border:1px solid #d5deea}button:disabled{opacity:.6;cursor:wait}.actions{display:flex;gap:10px;flex-wrap:wrap}.status{min-height:45px;font-size:13px;color:#526274;margin-top:16px}ul{padding-left:20px;color:#526274;margin-bottom:0}li{margin:7px 0}.test{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid #edf0f5;font-size:13px}.pass{color:#20704f}.fail{color:#a62e2e}.wide{margin-top:20px}.small{font-size:13px;color:#526274}footer{margin-top:22px;font-size:12px;color:#667589}code{font-size:12px;background:#eef2f7;padding:2px 4px;border-radius:4px}a{color:#254e81}@media(max-width:740px){main{padding:28px 18px}header{display:block}.badge{display:inline-block;margin-top:20px}.grid{grid-template-columns:1fr}h1{font-size:31px}.metrics{gap:7px}.metric{padding:11px}.metric b{font-size:25px}}
+</style></head><body><main>
+<header><div><div class="eyebrow">X1 RACE / INDEPENDENT PROOF OF WORK</div><h1>One trial. One registration.</h1><p class="intro">A small replay-handling prototype for event-day registration traffic. Run concurrent duplicate requests and inspect the write count.</p></div><div class="badge">Offline demo · synthetic data</div></header>
+<section class="grid"><div class="card"><h2>Event-day retry simulation</h2><p class="small">100 requests for the same synthetic participant, with mixed retry keys. The injected writer should run once within this process.</p><div class="metrics"><div class="metric"><b id="requests">0</b><span>requests</span></div><div class="metric"><b id="writes">0</b><span>writer calls</span></div><div class="metric"><b id="receipts">0</b><span>distinct receipts</span></div></div><div class="actions"><button id="simulate">Simulate 100 retries</button><button class="secondary" id="tests">Run contract tests</button></div><div id="status" class="status" role="status" aria-live="polite">Ready. No network calls, credentials, phone numbers or OTPs.</div></div><aside class="card"><h2>What is guarded</h2><ul><li>Concurrent retries share one pending write.</li><li>Changed payloads are rejected, not silently replayed.</li><li>Another key for the same participant still shares the write.</li><li>A failed writer can be retried.</li><li>Returned receipts cannot mutate the cached result.</li></ul></aside></section>
+<section class="card wide"><h2>Test results</h2><div id="results" class="small">Run the tests to check the local contract. These are synthetic unit tests, not production load tests.</div></section>
+<section class="card wide"><h2>Scope and limits</h2><p class="small">Independent exercise inspired by X1 Race's full-stack internship: deployment, end-to-end checks and live sports-trial support. Not affiliated with X1 Race. This prototype is not a deployed registration service and does not integrate Supabase, MSG91, Hostinger or OTP verification.</p><p class="small">The maps are in memory. Restarting the process loses state; multiple workers do not share it. The injected writer must be atomic and must not commit a row and then report failure. A real service needs database transactions and uniqueness constraints, durable idempotency records, authentication, authorization, rate limits, retention controls and verified OTP handling. Do not use this code as production authentication or as proof of distributed exactly-once writes.</p><p class="small">Open <code>index.html</code> directly in a current browser. There is no build step or external library. The same source includes <code>runContractTests()</code> and a browser-independent <code>TrialReplayGuard</code> class.</p><p class="small">Source checked 22 November 2026: <a href="https://internshala.com/internship/detail/work-from-home-full-stack-development-internship-at-x1-race-llp1795241354">X1 Race Full Stack Development internship</a>.</p></section><footer>Independent work sample. Synthetic participant IDs only. No payment, live event commitment or application submission occurs in this demo.</footer>
+</main><script id="proof-source">
+class ReplayConflict extends Error { constructor(message){super(message);this.name='ReplayConflict';this.status=409;} }
+class TrialReplayGuard {
+  constructor(writer){ if(typeof writer!=='function')throw new TypeError('writer required');this.writer=writer;this.keys=new Map();this.registrations=new Map(); }
+  async register(key,input){
+    if(typeof key!=='string'||!key.trim()||key.length>200)throw new TypeError('invalid retry key');
+    if(!input||typeof input!=='object')throw new TypeError('registration required');
+    const payload={};
+    for(const field of ['eventId','participantId','category']){
+      const value=input[field];
+      if(typeof value!=='string'||!value.trim()||value.length>100)throw new TypeError('invalid '+field);
+      payload[field]=value.trim();
+    }
+    key=key.trim();
+    const signature=JSON.stringify(payload);
+    const registrationKey=JSON.stringify([payload.eventId,payload.participantId]);
+    const byKey=this.keys.get(key),byRegistration=this.registrations.get(registrationKey);
+    let entry=byKey||byRegistration;
+    if(entry){
+      if(entry.signature!==signature)throw new ReplayConflict('retry key or participant already used with another payload');
+      entry.keys.add(key);this.keys.set(key,entry);
+      return structuredClone(await entry.promise);
+    }
+    entry={signature,keys:new Set([key]),promise:null};
+    entry.promise=Promise.resolve().then(()=>this.writer(structuredClone(payload))).then(result=>{
+      if(!result||typeof result.receiptId!=='string'||!result.receiptId.trim())throw new TypeError('writer must return a receiptId');
+      return structuredClone(result);
+    }).catch(error=>{
+      for(const entryKey of entry.keys)if(this.keys.get(entryKey)===entry)this.keys.delete(entryKey);
+      if(this.registrations.get(registrationKey)===entry)this.registrations.delete(registrationKey);
+      throw error;
+    });
+    this.keys.set(key,entry);this.registrations.set(registrationKey,entry);
+    return structuredClone(await entry.promise);
+  }
+}
+async function runContractTests(){
+ const rows=[];
+ const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw new Error('values differ');};
+ const rejects=async(fn,kind)=>{try{await fn();}catch(e){if(e instanceof kind)return;throw e;}throw new Error('expected rejection');};
+ const sample=()=>({eventId:'trial-demo',participantId:'synthetic-racer',category:'open'});
+ const test=async(name,fn)=>{try{await fn();rows.push({name,pass:true});}catch(e){rows.push({name,pass:false,error:e.message});}};
+ await test('Identical sequential retry writes once',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>({receiptId:'r'+ ++calls}));eq(await g.register('k',sample()),await g.register('k',sample()));eq(calls,1);});
+ await test('100 concurrent requests share one write',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>({receiptId:'r'+ ++calls}));const receipts=await Promise.all(Array.from({length:100},()=>g.register('k',sample())));eq(new Set(receipts.map(r=>r.receiptId)).size,1);eq(calls,1);});
+ await test('Different keys for one participant deduplicate',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>({receiptId:'r'+ ++calls}));await Promise.all(Array.from({length:25},(_,i)=>g.register('key'+i,sample())));eq(calls,1);});
+ await test('Changed payload under one key is rejected',async()=>{const g=new TrialReplayGuard(async()=>({receiptId:'r'}));await g.register('k',sample());await rejects(()=>g.register('k',{...sample(),participantId:'other'}),ReplayConflict);});
+ await test('Changed category under a new key is rejected',async()=>{const g=new TrialReplayGuard(async()=>({receiptId:'r'}));await g.register('k',sample());await rejects(()=>g.register('new',{...sample(),category:'junior'}),ReplayConflict);});
+ await test('Independent participants can register',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>({receiptId:'r'+ ++calls}));await g.register('a',sample());await g.register('b',{...sample(),participantId:'other'});eq(calls,2);});
+ await test('Same participant in different events is independent',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>({receiptId:'r'+ ++calls}));await g.register('a',sample());await g.register('b',{...sample(),eventId:'another-trial'});eq(calls,2);});
+ await test('Failed writer clears all associated retry keys',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>{if(++calls===1)throw new Error('temporary');return {receiptId:'r'};});const results=await Promise.allSettled([g.register('a',sample()),g.register('b',sample())]);eq(results.map(r=>r.status),['rejected','rejected']);eq((await g.register('b',sample())).receiptId,'r');eq(calls,2);});
+ await test('Missing identity fields are rejected before writes',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>{calls++;return {receiptId:'r'};});for(const field of ['eventId','participantId','category']){const p=sample();delete p[field];await rejects(()=>g.register('k',p),TypeError);}eq(calls,0);});
+ await test('Empty retry keys are rejected before writes',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>{calls++;return {receiptId:'r'};});await rejects(()=>g.register('  ',sample()),TypeError);eq(calls,0);});
+ await test('Caller receipt mutation cannot poison replay',async()=>{const g=new TrialReplayGuard(async()=>({receiptId:'r',meta:{ok:true}}));const first=await g.register('k',sample());first.meta.ok=false;eq((await g.register('k',sample())).meta.ok,true);});
+ await test('Payload normalization is deterministic',async()=>{let calls=0;const g=new TrialReplayGuard(async()=>({receiptId:'r'+ ++calls}));const p=sample();await g.register(' k ',{category:p.category,participantId:p.participantId,eventId:' '+p.eventId+' '});await g.register('k',p);eq(calls,1);});
+ return rows;
+}
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id);
+ $('simulate').onclick=async()=>{const button=$('simulate');button.disabled=true;try{let calls=0;const gate=new TrialReplayGuard(async()=>({receiptId:'demo-receipt-'+ ++calls}));const replies=await Promise.all(Array.from({length:100},(_,i)=>gate.register('retry-'+(i%4),{eventId:'synthetic-trial',participantId:'synthetic-racer',category:'open'})));$('requests').textContent=replies.length;$('writes').textContent=calls;$('receipts').textContent=new Set(replies.map(r=>r.receiptId)).size;$('status').textContent='100 requests completed. One writer call and one receipt within this process. No network was used.';}catch(e){$('status').textContent='Simulation failed: '+e.message;}finally{button.disabled=false;}};
+ $('tests').onclick=async()=>{const button=$('tests');button.disabled=true;try{const rows=await runContractTests();$('results').replaceChildren(...rows.map(row=>{const div=document.createElement('div');div.className='test';const name=document.createElement('span');name.textContent=row.name;const result=document.createElement('b');result.className=row.pass?'pass':'fail';result.textContent=row.pass?'PASS':'FAIL';div.append(name,result);return div;}));const passed=rows.filter(r=>r.pass).length;$('status').textContent=passed+' / '+rows.length+' contract tests passed. Synthetic unit checks only.';}finally{button.disabled=false;}};
+}
+</script></body></html>
